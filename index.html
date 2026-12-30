@@ -23,6 +23,22 @@ video{width:100%;background:#000;border-radius:12px}
 p{color:var(--mute);line-height:1.7}
 #log{max-height:200px;overflow-y:auto;margin-top:10px;line-height:1.8;overflow-wrap:anywhere}
 #msg{color:var(--go);min-height:1.7em}
+#stage{position:relative}
+#fab,#panel,#bubbles{position:absolute}
+#fab,#panel{display:none}
+[hidden]{display:none!important}
+#bubbles{right:8px;bottom:8px;max-width:60%;display:flex;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none;z-index:2}
+#bubbles div{background:rgba(35,26,58,.6);padding:6px 12px;border-radius:16px;overflow-wrap:anywhere;animation:fade 12s forwards}
+@keyframes fade{0%,85%{opacity:1;transform:none;filter:blur(0)}100%{opacity:0;transform:translateY(-24px);filter:blur(4px)}}
+body.full{overflow:hidden}
+.full #stage{position:fixed;inset:0;z-index:20;background:#000}
+.full #film{width:100%;height:100%;border-radius:0}
+.full #faces{position:absolute;left:8px;bottom:calc(8px + env(safe-area-inset-bottom));width:34%;max-width:220px;opacity:.85;pointer-events:none}
+.full #bubbles{bottom:calc(16px + env(safe-area-inset-bottom));right:calc(8px + env(safe-area-inset-right))}
+.full #fab{display:block;top:calc(8px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));width:48px;height:48px;margin:0;padding:0;border-radius:50%;background:rgba(50,38,79,.45);z-index:3}
+.full #panel{display:block;top:calc(64px + env(safe-area-inset-top));right:8px;width:min(300px,90%);max-height:70%;overflow-y:auto;padding:8px;border-radius:16px;background:rgba(35,26,58,.75);z-index:3}
+#panel button,#panel input{padding:8px;margin-top:6px}
+@media (orientation:portrait){.full.rot #stage{inset:auto;top:0;left:100vw;width:100vh;width:100dvh;height:100vw;transform-origin:top left;transform:rotate(90deg)}}
 </style>
 </head>
 <body>
@@ -32,23 +48,34 @@ p{color:var(--mute);line-height:1.7}
 
 <section id="lobby">
 <p>البسوا سماعات. واحد يسوي غرفة ويرسل الرمز للثاني.</p>
-<input id="pass" type="password" placeholder="كلمة السر بينكم">
 <button class="go" id="make">سوّ غرفة</button>
 <input id="code" inputmode="numeric" maxlength="6" placeholder="رمز الغرفة">
 <button id="join">ادخل الغرفة</button>
+<button id="demo">جرّب الشكل لحالك</button>
 </section>
 
 <section id="room" hidden>
-<video id="film" playsinline></video>
+<div id="stage">
+<video id="film" playsinline preload="auto"></video>
 <div id="faces"><video id="friend" autoplay playsinline></video><video id="me" autoplay playsinline muted></video></div>
-<div class="row"><button id="cam">شغّل الكاميرا</button><button id="mic">شغّل المايك</button></div>
-<button id="hear" class="go" hidden>اضغط عشان تسمع وتشوف صديقك</button>
-<label class="pick">اختر المقطع من جوالك<input id="file" type="file" accept="video/*"></label>
+<div id="bubbles"></div>
+<button id="fab" aria-label="أزرار التحكم">☰</button>
+<div id="panel" hidden></div>
+</div>
+<button id="full" class="go">⛶ ملء الشاشة</button>
+<button id="turn">🔄 دوّر الشاشة وكبّرها</button>
+<label class="pick">اختر المقطع من الاستديو أو الملفات<input id="file" type="file" accept="video/*,.mp4,.m4v,.mov,.webm,.mkv,.avi"></label>
+<div id="home"><div id="ctrl">
 <button class="go" id="play">شغّل / وقّف</button>
 <input id="bar" type="range" min="0" max="0" step="1" value="0" aria-label="موضع المقطع">
 <div class="row"><button id="back">⏪ 10</button><button id="fwd">10 ⏩</button></div>
+<div class="row"><button id="cam">شغّل الكاميرا</button><button id="mic">شغّل المايك</button></div>
+<button id="hear" class="go" hidden>اضغط عشان تسمع وتشوف صديقك</button>
+</div>
 <button id="chatBtn">💬 الدردشة</button>
 <div id="chat" hidden><div id="log"></div><input id="text" placeholder="اكتب رسالة" maxlength="500" enterkeyhint="send"><button id="sendBtn">أرسل</button></div>
+</div>
+<p>نسخة 8</p>
 </section>
 </main>
 
@@ -60,14 +87,8 @@ const stream=new MediaStream();
 const say=t=>$('msg').textContent=t;
 const send=m=>{ if(conn&&conn.open) conn.send(m) };
 
-async function roomId(code){
-  const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode($('pass').value.trim()+'|'+code));
-  return 'sahratna-'+Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('').slice(0,32);
-}
-const weak=()=>$('pass').value.trim().length<6 && (say('اكتب كلمة سر من ٦ خانات أو أكثر.'),true);
-
 function enter(){ $('lobby').hidden=true; $('room').hidden=false }
-function fail(e){ say(e.type==='peer-unavailable'?'ما لقينا الغرفة. تأكد من الرمز وكلمة السر وحدّث الصفحة.':'صار خلل في الاتصال. حدّثوا الصفحة وجربوا مرة ثانية.') }
+function fail(e){ say(e.type==='peer-unavailable'?'ما لقينا الغرفة. تأكد من الرمز وحدّث الصفحة.':'صار خلل في الاتصال. حدّثوا الصفحة وجربوا مرة ثانية.') }
 
 function wire(c){
   conn=c;
@@ -103,24 +124,54 @@ async function toggle(kind,btn,name){
 $('cam').onclick=()=>toggle('video',$('cam'),'الكاميرا');
 $('mic').onclick=()=>toggle('audio',$('mic'),'المايك');
 
+let ac;
+['make','join','demo','sendBtn','chatBtn','fab'].forEach(id=>$(id).addEventListener('click',()=>{ ac=ac||new (window.AudioContext||window.webkitAudioContext)(); ac.resume() }));
+function beep(from,to){
+  if(!ac) return;
+  const o=ac.createOscillator(), g=ac.createGain(), t=ac.currentTime;
+  o.frequency.setValueAtTime(from,t); o.frequency.exponentialRampToValueAtTime(to,t+.15);
+  g.gain.setValueAtTime(.2,t); g.gain.exponentialRampToValueAtTime(.001,t+.2);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t+.2);
+}
+function bubble(t){
+  const d=document.createElement('div'); d.textContent=t; $('bubbles').append(d);
+  setTimeout(()=>d.remove(),12000);
+  while($('bubbles').children.length>1) $('bubbles').firstChild.remove();
+}
+function setFull(on){
+  document.body.classList.toggle('full',on);
+  if(!on) document.body.classList.remove('rot');
+  $('panel').hidden=true;
+  if(on) $('panel').append($('ctrl'),$('text'),$('sendBtn'),$('exit'));
+  else { $('home').prepend($('ctrl')); $('chat').append($('text'),$('sendBtn')); $('exit').remove() }
+}
+const exit=document.createElement('button'); exit.id='exit'; exit.textContent='✕ خروج من ملء الشاشة'; exit.onclick=()=>setFull(false);
+$('full').onclick=()=>{ $('panel').append(exit); setFull(true) };
+$('turn').onclick=()=>{ $('full').onclick(); document.body.classList.add('rot') };
+const spin=document.createElement('button'); spin.textContent='🔄 دوّر'; spin.onclick=()=>document.body.classList.toggle('rot');
+$('ctrl').append(spin);
+$('fab').onclick=()=>$('panel').hidden=!$('panel').hidden;
+
 function line(who,text){
+  bubble(who+': '+text);
   const d=document.createElement('div'); d.textContent=who+': '+text;
   $('log').append(d); $('log').scrollTop=$('log').scrollHeight;
 }
 function chat(){
   const text=$('text').value.trim(); if(!text) return;
-  if(!conn||!conn.open) return say('صديقك ما اتصل للحين.');
-  send({t:'chat',text}); line('أنا',text); $('text').value='';
+  if(!demo&&(!conn||!conn.open)) return say('صديقك ما اتصل للحين.');
+  send({t:'chat',text}); beep(500,900); line('أنا',text); $('text').value='';
 }
 $('sendBtn').onclick=chat;
-$('text').onkeydown=e=>{ if(e.key==='Enter') chat() };
+$('text').onkeydown=e=>{ if(e.key==='Enter'){ ac=ac||new (window.AudioContext||window.webkitAudioContext)(); ac.resume(); chat() } };
 $('chatBtn').onclick=()=>{ $('chat').hidden=!$('chat').hidden; $('chatBtn').textContent='💬 الدردشة' };
 
+let demo=false;
+$('demo').onclick=()=>{ demo=true; enter(); say('تجربة لحالك: اختر مقطع وجرّب الأزرار.') };
 $('make').onclick=async()=>{
-  if(weak()) return;
   host=true;
   const code=String(Math.floor(100000+Math.random()*900000));
-  peer=new Peer(await roomId(code));
+  peer=new Peer('sahratna-'+code);
   peer.on('open',()=>{ enter(); say('رمز الغرفة: '+code+' (أرسله لصديقك)') });
   peer.on('connection',c=>{ if(conn&&conn.open) return c.close(); wire(c) });
   peer.on('call',incoming);
@@ -129,8 +180,7 @@ $('make').onclick=async()=>{
 $('join').onclick=async()=>{
   const code=$('code').value.trim();
   if(code.length!==6) return say('اكتب الرمز، ستة أرقام.');
-  if(weak()) return;
-  const id=await roomId(code);
+  const id='sahratna-'+code;
   peer=new Peer();
   peer.on('open',()=>{
     enter(); say('جاري الاتصال…');
@@ -142,13 +192,13 @@ $('join').onclick=async()=>{
 
 $('file').onchange=e=>{
   const f=e.target.files[0]; if(!f) return;
-  film.src=URL.createObjectURL(f); film.load();
+  film.src=URL.createObjectURL(f); film.load(); say('جاري تجهيز المقطع…');
 };
-film.onloadedmetadata=()=>{ $('bar').max=Math.floor(film.duration); send({t:'len',d:film.duration}) };
-film.onerror=()=>say('الجوال ما يقدر يشغّل هذا الملف. استخدموا MP4.');
+film.onloadedmetadata=()=>{ say('المقطع جاهز ✅ اضغط شغّل'); $('bar').max=Math.floor(film.duration); send({t:'len',d:film.duration}) };
+film.onerror=()=>say('المقطع ما فتح (خطأ '+film.error.code+'). غالباً جوالك ما يدعم هذي الصيغة، حوّله إلى MP4.');
 film.ontimeupdate=()=>$('bar').value=film.currentTime;
 
-function playNow(){ film.play().catch(()=>say('اضغط «شغّل / وقّف» مرة عشان يسمح جوالك بالتشغيل.')) }
+function playNow(){ film.play().catch(e=>say('ما اشتغل المقطع ('+e.name+'). اضغط «شغّل / وقّف» مرة ثانية.')) }
 function apply(time,paused){
   if(!film.src) return;
   if(Math.abs(film.currentTime-time)>0.7) film.currentTime=time;
@@ -157,7 +207,7 @@ function apply(time,paused){
 function tell(t){ send({t,time:film.currentTime,paused:film.paused}) }
 function receive(m){
   if(m.t==='chat'){
-    line('صديقي',String(m.text));
+    beep(900,600); line('صديقي',String(m.text));
     if($('chat').hidden) $('chatBtn').textContent='💬 الدردشة 🔴';
   } else if(m.t==='off'){ $('friend').srcObject=null; $('hear').hidden=true }
   else if(m.t==='len'){
