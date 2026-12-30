@@ -21,6 +21,7 @@ video{width:100%;background:#000;border-radius:12px}
 .row{display:flex;gap:8px;direction:ltr}
 #bar{padding:0;direction:ltr;accent-color:var(--go)}
 p{color:var(--mute);line-height:1.7}
+#log{max-height:200px;overflow-y:auto;margin-top:10px;line-height:1.8;overflow-wrap:anywhere}
 #msg{color:var(--go);min-height:1.7em}
 </style>
 </head>
@@ -40,18 +41,22 @@ p{color:var(--mute);line-height:1.7}
 <section id="room" hidden>
 <video id="film" playsinline></video>
 <div id="faces"><video id="friend" autoplay playsinline></video><video id="me" autoplay playsinline muted></video></div>
+<div class="row"><button id="cam">شغّل الكاميرا</button><button id="mic">شغّل المايك</button></div>
+<button id="hear" class="go" hidden>اضغط عشان تسمع وتشوف صديقك</button>
 <label class="pick">اختر المقطع من جوالك<input id="file" type="file" accept="video/*"></label>
 <button class="go" id="play">شغّل / وقّف</button>
 <input id="bar" type="range" min="0" max="0" step="1" value="0" aria-label="موضع المقطع">
 <div class="row"><button id="back">⏪ 10</button><button id="fwd">10 ⏩</button></div>
-<button id="mic">اكتم المايك</button>
+<button id="chatBtn">💬 الدردشة</button>
+<div id="chat" hidden><div id="log"></div><input id="text" placeholder="اكتب رسالة" maxlength="500" enterkeyhint="send"><button id="sendBtn">أرسل</button></div>
 </section>
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>
 const $=id=>document.getElementById(id), film=$('film');
-let peer, conn, stream, host=false;
+let peer, conn, out, host=false;
+const stream=new MediaStream();
 const say=t=>$('msg').textContent=t;
 const send=m=>{ if(conn&&conn.open) conn.send(m) };
 
@@ -61,46 +66,77 @@ async function roomId(code){
 }
 const weak=()=>$('pass').value.trim().length<6 && (say('اكتب كلمة سر من ٦ خانات أو أكثر.'),true);
 
-async function camera(){
-  try{
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:320},audio:{echoCancellation:true,noiseSuppression:true}});
-    $('me').srcObject=stream; return true;
-  }catch(e){ say('لازم تسمح للكاميرا والمايك، وافتح الرابط في Safari أو Chrome.'); return false }
-}
 function enter(){ $('lobby').hidden=true; $('room').hidden=false }
 function fail(e){ say(e.type==='peer-unavailable'?'ما لقينا الغرفة. تأكد من الرمز وكلمة السر وحدّث الصفحة.':'صار خلل في الاتصال. حدّثوا الصفحة وجربوا مرة ثانية.') }
 
 function wire(c){
   conn=c;
-  c.on('open',()=>{ say('اتصلتوا ✅ كل واحد يختار المقطع'); if(film.duration) send({t:'len',d:film.duration}) });
+  c.on('open',()=>{ say('اتصلتوا ✅ كل واحد يختار المقطع'); publish(); if(film.duration) send({t:'len',d:film.duration}) });
   c.on('data',receive);
   c.on('close',()=>{ film.pause(); say('انقطع الاتصال. حدّثوا الصفحة وسووا غرفة جديدة.') });
 }
-function answer(call){ call.on('stream',s=>$('friend').srcObject=s) }
+function incoming(call){
+  if(!conn||call.peer!==conn.peer) return call.close();
+  call.answer();
+  call.on('stream',s=>{ const f=$('friend'); f.srcObject=s; f.play().then(()=>$('hear').hidden=true).catch(()=>$('hear').hidden=false) });
+}
+$('hear').onclick=()=>$('friend').play().then(()=>$('hear').hidden=true);
+
+function publish(){
+  if(out){ out.close(); out=null }
+  if(!conn||!conn.open) return;
+  if(stream.getTracks().length) out=peer.call(conn.peer,stream);
+  else send({t:'off'});
+}
+async function toggle(kind,btn,name){
+  btn.disabled=true;
+  const old=stream.getTracks().find(t=>t.kind===kind);
+  if(old){ old.stop(); stream.removeTrack(old) }
+  else try{
+    const got=await navigator.mediaDevices.getUserMedia(kind==='video'?{video:{facingMode:'user',width:320}}:{audio:{echoCancellation:true,noiseSuppression:true}});
+    stream.addTrack(got.getTracks()[0]);
+  }catch(e){ say('ما قدرنا نشغّل '+name+'. اسمح له من إعدادات المتصفح.') }
+  btn.textContent=(old||!stream.getTracks().some(t=>t.kind===kind)?'شغّل ':'طفّ ')+name;
+  $('me').srcObject=null; $('me').srcObject=stream;
+  publish(); btn.disabled=false;
+}
+$('cam').onclick=()=>toggle('video',$('cam'),'الكاميرا');
+$('mic').onclick=()=>toggle('audio',$('mic'),'المايك');
+
+function line(who,text){
+  const d=document.createElement('div'); d.textContent=who+': '+text;
+  $('log').append(d); $('log').scrollTop=$('log').scrollHeight;
+}
+function chat(){
+  const text=$('text').value.trim(); if(!text) return;
+  if(!conn||!conn.open) return say('صديقك ما اتصل للحين.');
+  send({t:'chat',text}); line('أنا',text); $('text').value='';
+}
+$('sendBtn').onclick=chat;
+$('text').onkeydown=e=>{ if(e.key==='Enter') chat() };
+$('chatBtn').onclick=()=>{ $('chat').hidden=!$('chat').hidden; $('chatBtn').textContent='💬 الدردشة' };
 
 $('make').onclick=async()=>{
   if(weak()) return;
-  if(!await camera()) return;
   host=true;
   const code=String(Math.floor(100000+Math.random()*900000));
   peer=new Peer(await roomId(code));
   peer.on('open',()=>{ enter(); say('رمز الغرفة: '+code+' (أرسله لصديقك)') });
   peer.on('connection',c=>{ if(conn&&conn.open) return c.close(); wire(c) });
-  peer.on('call',call=>{ if(conn&&call.peer!==conn.peer) return; call.answer(stream); answer(call) });
+  peer.on('call',incoming);
   peer.on('error',fail);
 };
 $('join').onclick=async()=>{
   const code=$('code').value.trim();
   if(code.length!==6) return say('اكتب الرمز، ستة أرقام.');
   if(weak()) return;
-  if(!await camera()) return;
   const id=await roomId(code);
   peer=new Peer();
   peer.on('open',()=>{
     enter(); say('جاري الاتصال…');
     wire(peer.connect(id,{reliable:true}));
-    answer(peer.call(id,stream));
   });
+  peer.on('call',incoming);
   peer.on('error',fail);
 };
 
@@ -120,7 +156,11 @@ function apply(time,paused){
 }
 function tell(t){ send({t,time:film.currentTime,paused:film.paused}) }
 function receive(m){
-  if(m.t==='len'){
+  if(m.t==='chat'){
+    line('صديقي',String(m.text));
+    if($('chat').hidden) $('chatBtn').textContent='💬 الدردشة 🔴';
+  } else if(m.t==='off'){ $('friend').srcObject=null; $('hear').hidden=true }
+  else if(m.t==='len'){
     if(film.duration&&Math.abs(film.duration-m.d)>2) say('⚠️ المقطعين مو نفس الطول. تأكدوا إنها نفس النسخة.');
   } else if(m.t==='beat'){
     if(!m.paused&&!film.paused) apply(m.time,false);
@@ -137,10 +177,6 @@ $('fwd').onclick=()=>jump(film.currentTime+10);
 $('bar').onchange=e=>jump(+e.target.value);
 setInterval(()=>{ if(host&&!film.paused) tell('beat') },3000);
 
-$('mic').onclick=()=>{
-  const a=stream.getAudioTracks()[0]; a.enabled=!a.enabled;
-  $('mic').textContent=a.enabled?'اكتم المايك':'افتح المايك';
-};
 </script>
 </body>
 </html>
