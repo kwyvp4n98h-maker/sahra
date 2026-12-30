@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>سهرتنا</title>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#231a3a;--card:#32264f;--text:#f6f1ff;--mute:#bcaedb;--go:#ffc857}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Tajawal,system-ui,sans-serif;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom)}
+main{max-width:640px;margin:auto;padding:14px 0}
+h1{margin:0 0 10px;font-size:2rem}
+[hidden]{display:none!important}
+button,input,.pick{font:inherit;border:0;border-radius:12px;padding:13px;width:100%;margin-top:10px;background:var(--card);color:var(--text);text-align:center;display:block}
+button.go{background:var(--go);color:var(--bg);font-weight:800}
+video{width:100%;background:#000;border-radius:12px}
+#faces{display:flex;gap:8px;margin-top:8px}
+#faces video{width:50%;aspect-ratio:4/3;object-fit:cover}
+#me{transform:scaleX(-1)}
+.row{display:flex;gap:8px;direction:ltr}
+#bar{padding:0;direction:ltr;accent-color:var(--go)}
+p{color:var(--mute);line-height:1.7}
+#msg{color:var(--go);min-height:1.7em}
+</style>
+</head>
+<body>
+<main>
+<h1>سهرتنا 🍿</h1>
+<p id="msg" role="status"></p>
+
+<section id="lobby">
+<p>البسوا سماعات. واحد يسوي غرفة ويرسل الرمز للثاني.</p>
+<input id="pass" type="password" placeholder="كلمة السر بينكم">
+<button class="go" id="make">سوّ غرفة</button>
+<input id="code" inputmode="numeric" maxlength="6" placeholder="رمز الغرفة">
+<button id="join">ادخل الغرفة</button>
+</section>
+
+<section id="room" hidden>
+<video id="film" playsinline></video>
+<div id="faces"><video id="friend" autoplay playsinline></video><video id="me" autoplay playsinline muted></video></div>
+<label class="pick">اختر المقطع من جوالك<input id="file" type="file" accept="video/*"></label>
+<button class="go" id="play">شغّل / وقّف</button>
+<input id="bar" type="range" min="0" max="0" step="1" value="0" aria-label="موضع المقطع">
+<div class="row"><button id="back">⏪ 10</button><button id="fwd">10 ⏩</button></div>
+<button id="mic">اكتم المايك</button>
+</section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), film=$('film');
+let peer, conn, stream, host=false;
+const say=t=>$('msg').textContent=t;
+const send=m=>{ if(conn&&conn.open) conn.send(m) };
+
+async function roomId(code){
+  const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode($('pass').value.trim()+'|'+code));
+  return 'sahratna-'+Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('').slice(0,32);
+}
+const weak=()=>$('pass').value.trim().length<6 && (say('اكتب كلمة سر من ٦ خانات أو أكثر.'),true);
+
+async function camera(){
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:320},audio:{echoCancellation:true,noiseSuppression:true}});
+    $('me').srcObject=stream; return true;
+  }catch(e){ say('لازم تسمح للكاميرا والمايك، وافتح الرابط في Safari أو Chrome.'); return false }
+}
+function enter(){ $('lobby').hidden=true; $('room').hidden=false }
+function fail(e){ say(e.type==='peer-unavailable'?'ما لقينا الغرفة. تأكد من الرمز وكلمة السر وحدّث الصفحة.':'صار خلل في الاتصال. حدّثوا الصفحة وجربوا مرة ثانية.') }
+
+function wire(c){
+  conn=c;
+  c.on('open',()=>{ say('اتصلتوا ✅ كل واحد يختار المقطع'); if(film.duration) send({t:'len',d:film.duration}) });
+  c.on('data',receive);
+  c.on('close',()=>{ film.pause(); say('انقطع الاتصال. حدّثوا الصفحة وسووا غرفة جديدة.') });
+}
+function answer(call){ call.on('stream',s=>$('friend').srcObject=s) }
+
+$('make').onclick=async()=>{
+  if(weak()) return;
+  if(!await camera()) return;
+  host=true;
+  const code=String(Math.floor(100000+Math.random()*900000));
+  peer=new Peer(await roomId(code));
+  peer.on('open',()=>{ enter(); say('رمز الغرفة: '+code+' (أرسله لصديقك)') });
+  peer.on('connection',c=>{ if(conn&&conn.open) return c.close(); wire(c) });
+  peer.on('call',call=>{ if(conn&&call.peer!==conn.peer) return; call.answer(stream); answer(call) });
+  peer.on('error',fail);
+};
+$('join').onclick=async()=>{
+  const code=$('code').value.trim();
+  if(code.length!==6) return say('اكتب الرمز، ستة أرقام.');
+  if(weak()) return;
+  if(!await camera()) return;
+  const id=await roomId(code);
+  peer=new Peer();
+  peer.on('open',()=>{
+    enter(); say('جاري الاتصال…');
+    wire(peer.connect(id,{reliable:true}));
+    answer(peer.call(id,stream));
+  });
+  peer.on('error',fail);
+};
+
+$('file').onchange=e=>{
+  const f=e.target.files[0]; if(!f) return;
+  film.src=URL.createObjectURL(f); film.load();
+};
+film.onloadedmetadata=()=>{ $('bar').max=Math.floor(film.duration); send({t:'len',d:film.duration}) };
+film.onerror=()=>say('الجوال ما يقدر يشغّل هذا الملف. استخدموا MP4.');
+film.ontimeupdate=()=>$('bar').value=film.currentTime;
+
+function playNow(){ film.play().catch(()=>say('اضغط «شغّل / وقّف» مرة عشان يسمح جوالك بالتشغيل.')) }
+function apply(time,paused){
+  if(!film.src) return;
+  if(Math.abs(film.currentTime-time)>0.7) film.currentTime=time;
+  if(paused) film.pause(); else if(film.paused) playNow();
+}
+function tell(t){ send({t,time:film.currentTime,paused:film.paused}) }
+function receive(m){
+  if(m.t==='len'){
+    if(film.duration&&Math.abs(film.duration-m.d)>2) say('⚠️ المقطعين مو نفس الطول. تأكدوا إنها نفس النسخة.');
+  } else if(m.t==='beat'){
+    if(!m.paused&&!film.paused) apply(m.time,false);
+  } else apply(m.time,m.paused);
+}
+$('play').onclick=()=>{
+  if(!film.src) return say('اختر المقطع أول.');
+  if(film.paused){ playNow(); send({t:'cmd',time:film.currentTime,paused:false}) }
+  else { film.pause(); tell('cmd') }
+};
+function jump(t){ if(!film.src) return; film.currentTime=Math.max(0,t); send({t:'cmd',time:Math.max(0,t),paused:film.paused}) }
+$('back').onclick=()=>jump(film.currentTime-10);
+$('fwd').onclick=()=>jump(film.currentTime+10);
+$('bar').onchange=e=>jump(+e.target.value);
+setInterval(()=>{ if(host&&!film.paused) tell('beat') },3000);
+
+$('mic').onclick=()=>{
+  const a=stream.getAudioTracks()[0]; a.enabled=!a.enabled;
+  $('mic').textContent=a.enabled?'اكتم المايك':'افتح المايك';
+};
+</script>
+</body>
+</html>
